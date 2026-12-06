@@ -350,14 +350,14 @@ function layout(o){
       j0+=w.length}
     off+=ptxt.length+1});
   return lines}
-function draw(){
+function draw(S=1){
   warnMissing();
   const cv=$("#out"),x=cv.getContext("2d"),W=1000,P=50,PH=1414,size=+$("#size").value,lh0=+$("#lh").value,jit=+$("#jit").value/10,col=$("#ink").value,paper=$("#paper").value,text=$("#txt").value;
   const CELL=1000*16/595.28,lh=paper==="grid"?Math.max(1,Math.round(lh0/CELL))*CELL:lh0;const dh=[];for(const c of "0123456789")(G[c]||[]).forEach(g=>{if(g.img.height&&g.xh)dh.push(g.img.height/g.xh)});dh.sort((a,b)=>a-b);
   DT=dh.length?dh[dh.length>>1]:0;
   const lines=layout({text,pre:"m",base:0,size,x0:P,x1:W-P});
   const ys=[];let pt=0,y0=P+lh;for(let i=0;i<lines.length;i++){if(y0>pt+PH-P){pt+=PH;y0=pt+P+lh}ys.push(y0);y0+=lh}
-  let bottom=0;BOXES.forEach(b=>{bottom=Math.max(bottom,b.y+b.h)});const pages=Math.max(pt/PH+1,Math.ceil(bottom/PH),MINP),H=pages*PH;$("#pgInfo").textContent=pages+(pages>1?" Seiten":" Seite");cv.width=W;cv.height=H;
+  let bottom=0;BOXES.forEach(b=>{bottom=Math.max(bottom,b.y+b.h)});const pages=Math.max(pt/PH+1,Math.ceil(bottom/PH),MINP),H=pages*PH;$("#pgInfo").textContent=pages+(pages>1?" Seiten":" Seite");cv.width=W*S;cv.height=H*S;x.setTransform(S,0,0,S,0,0);
   x.fillStyle="#fff";x.fillRect(0,0,W,H);
   if(paper!=="blank"){x.strokeStyle=paper==="grid"?"#d1d3d4":"#c9d6ee";const gr=paper==="grid",gs=CELL;x.lineWidth=1;for(let p=0;p<pages;p++)for(let y=p*PH+(gr?(P+lh)%gs:P+lh);y<=p*PH+PH-(gr?0:P);y+=(gr?gs:lh)){x.beginPath();x.moveTo(0,y+.5);x.lineTo(W,y+.5);x.stroke()}
     if(paper==="grid")for(let xx=P%CELL;xx<W;xx+=CELL){x.beginPath();x.moveTo(xx+.5,0);x.lineTo(xx+.5,H);x.stroke()}}
@@ -511,17 +511,23 @@ $("#delPage").onclick=()=>{MINP=Math.max(1,Math.round($("#out").height/1414)-1);
 ["size","lh","jit","paper"].forEach(i=>$("#"+i).oninput=draw);
 let lastInk=$("#ink").value;
 $("#ink").oninput=()=>{const n=$("#ink").value;BOXES.forEach(b=>{if(b.styled)return;b.cs.forEach(c=>{if(c&&c.col===lastInk)c.col=n});b.cur={...b.cur,col:n}});lastInk=n;syncPop();draw()};
+/* Export-Auflösung: großes Bild, aber begrenzt, damit Browser (v.a. iOS) die Canvas-Größe nicht ablehnen */
+function exportScale(){const H=$("#out").height;return Math.max(2,Math.min(3,Math.floor(Math.sqrt(16e6/(1000*H)))))}
 $("#pdf").onclick=async()=>{
   const st=$("#pst"),J=window.jspdf;if(!J){st.textContent="PDF-Baustein konnte nicht geladen werden.";return}
-  draw();const cv=$("#out"),PH=1414,n=Math.round(cv.height/PH),doc=new J.jsPDF({unit:"mm",format:"a4"});
-  for(let p=0;p<n;p++){const t=document.createElement("canvas");t.width=cv.width;t.height=PH;t.getContext("2d").drawImage(cv,0,-p*PH);
-    if(p)doc.addPage();doc.addImage(t.toDataURL("image/jpeg",.92),"JPEG",0,0,210,297)}
+  draw();const S=exportScale();draw(S);
+  const cv=$("#out"),PH=1414,PHs=PH*S,n=Math.round(cv.height/PHs),doc=new J.jsPDF({unit:"mm",format:"a4"});
+  for(let p=0;p<n;p++){const t=document.createElement("canvas");t.width=cv.width;t.height=PHs;t.getContext("2d").drawImage(cv,0,-p*PHs);
+    if(p)doc.addPage();doc.addImage(t.toDataURL("image/png"),"PNG",0,0,210,297)}
+  draw();
   const blob=doc.output("blob");
   try{const d=await claude.use("downloads");if(!d)throw 0;await d.save({filename:"handschrift.pdf",data:blob});st.textContent=n+" Seite(n) gespeichert"}catch(e){
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="handschrift.pdf";a.click();st.textContent=n+" Seite(n)"}
 };
 $("#dl").onclick=async()=>{
+  draw();draw(exportScale());
   const blob=await new Promise(r=>$("#out").toBlob(r,"image/png"));
+  draw();
   try{const d=await claude.use("downloads");if(!d)throw 0;await d.save({filename:"handschrift.png",data:blob})}catch(e){
     const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="handschrift.png";a.click()}
 };
