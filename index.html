@@ -169,8 +169,17 @@ async function segment(file){
   const c=document.createElement("canvas");c.width=W;c.height=H;const x=c.getContext("2d",{willReadFrequently:true});
   x.fillStyle="#fff";x.fillRect(0,0,W,H);x.drawImage(im,0,0,W,H);
   const d=x.getImageData(0,0,W,H),L=new Uint8Array(W*H),h=new Array(256).fill(0);
-  for(let i=0;i<W*H;i++){const v=(d.data[i*4]*.3+d.data[i*4+1]*.59+d.data[i*4+2]*.11)|0;L[i]=v;h[v]++}
-  const thr=Math.min(otsu(h,W*H),235),ink=i=>L[i]<thr;
+  for(let i=0;i<W*H;i++)L[i]=(d.data[i*4]*.3+d.data[i*4+1]*.59+d.data[i*4+2]*.11)|0;
+  /* Linien/Raster des Papiers entfernen: ganze Zeilen/Spalten, die fast komplett "nicht weiß" sind */
+  {const L0=L.slice(),med=a=>{const c=new Array(256).fill(0);for(const v of a)c[v]++;let t=0;for(let i=0;i<256;i++){t+=c[i];if(t>=a.length/2)return i}return 255};
+   for(let y=0;y<H;y++){let n=0;for(let xx=0;xx<W;xx++)if(L0[y*W+xx]<243)n++;if(n>.8*W){const row=L0.subarray(y*W,y*W+W),m=med(row);for(let xx=0;xx<W;xx++)if(Math.abs(row[xx]-m)<14)L[y*W+xx]=255}}
+   for(let xx=0;xx<W;xx++){let n=0;for(let y=0;y<H;y++)if(L0[y*W+xx]<243)n++;if(n>.8*H){const col=new Uint8Array(H);for(let y=0;y<H;y++)col[y]=L0[y*W+xx];const m=med(col);for(let y=0;y<H;y++)if(Math.abs(col[y]-m)<14)L[y*W+xx]=255}}}
+  for(let i=0;i<W*H;i++)h[L[i]]++;
+  let thr=Math.min(otsu(h,W*H),235);
+  const rowFrac=t=>{let n=0;for(let y=0;y<H;y++){for(let xx=0;xx<W;xx++)if(L[y*W+xx]<t){n++;break}}return n/H};
+  /* Kariertes/liniertes Papier: Raster darf nicht als Tinte zählen */
+  for(let k=0;k<3&&thr>70&&rowFrac(thr)>.9;k++){const h2=h.slice();for(let i=thr;i<256;i++)h2[i]=0;const n2=h2.reduce((a,b)=>a+b,0);if(!n2)break;thr=Math.min(otsu(h2,n2),thr-8)}
+  const ink=i=>L[i]<thr;
   const rows=new Uint8Array(H);for(let y=0;y<H;y++)for(let xx=0;xx<W;xx++)if(ink(y*W+xx)){rows[y]=1;break}
   const out=[];
   for(const [y0,y1] of runs(rows,18)){
