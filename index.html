@@ -287,6 +287,30 @@
         font-size: 12px;
         color: var(--mu);
       }
+      #cardFlash {
+        position: absolute;
+        inset: 0;
+        border-radius: 14px;
+        pointer-events: none;
+        opacity: 0;
+        border: 4px solid transparent;
+        z-index: 3;
+      }
+      #cardFlash.ok { animation: flashOk 0.9s ease-out; }
+      #cardFlash.no { animation: flashNo 0.9s ease-out; }
+      @keyframes flashOk {
+        0% { opacity: 0; border-color: #1e8e5a; box-shadow: 0 0 0 0 rgba(30, 142, 90, 0); }
+        25% { opacity: 1; border-color: #1e8e5a; box-shadow: 0 0 22px 2px rgba(30, 142, 90, 0.45); }
+        100% { opacity: 0; border-color: #1e8e5a; box-shadow: 0 0 0 0 rgba(30, 142, 90, 0); }
+      }
+      @keyframes flashNo {
+        0% { opacity: 0; border-color: #c0392b; box-shadow: 0 0 0 0 rgba(192, 57, 43, 0); }
+        25% { opacity: 1; border-color: #c0392b; box-shadow: 0 0 22px 2px rgba(192, 57, 43, 0.45); }
+        100% { opacity: 0; border-color: #c0392b; box-shadow: 0 0 0 0 rgba(192, 57, 43, 0); }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #cardFlash.ok, #cardFlash.no { animation: none; }
+      }
       input[type="file"] {
         display: none;
       }
@@ -1333,7 +1357,21 @@
         <div class="row">
           <button class="g" id="cardLoad">Liste von oben übernehmen</button>
           <button id="cardStart">Lernen starten</button>
+          <button class="g" id="lzOpen">💾 Lernzeit speichern</button>
           <span class="note" id="cardSt"></span>
+        </div>
+        <!-- Lernzeit speichern: Seite + Dauer wählen -->
+        <div id="lzPanel" style="display: none; border: 1px solid var(--bd); border-radius: 12px; padding: 12px; margin: 8px 0">
+          <label class="t" style="display: block; font-weight: 600">Seite
+            <input type="text" id="lzPage" inputmode="numeric" placeholder="z. B. 211" style="margin-top: 6px" />
+          </label>
+          <div class="note" style="margin: 10px 0 6px">Wie lange soll die Lernzeit gespeichert bleiben?</div>
+          <div class="row" style="margin: 0">
+            <button data-lzdays="1">1 Tag</button>
+            <button data-lzdays="3">3 Tage</button>
+            <button data-lzdays="7">7 Tage</button>
+            <button class="g" id="lzCancel">Abbrechen</button>
+          </div>
         </div>
         <textarea id="cardIn" placeholder="Wort = Wort, eine Zeile pro Karte …" style="min-height: 100px"></textarea>
         <div id="cardBox" style="display: none; margin-top: 12px">
@@ -1361,6 +1399,12 @@
           </div>
         </div>
         </div>
+      </section>
+      <!-- Gespeicherte Lernzeiten: ganz unten auf der Seite -->
+      <section id="lzSec">
+        <h2>Gespeicherte Lernzeiten</h2>
+        <p class="s">Tippe auf eine Seite, um die Karten wieder zu öffnen. Sie bleiben so lange gespeichert, wie du beim Speichern gewählt hast.</p>
+        <div id="lzList"></div>
       </section>
     </main>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -4784,6 +4828,7 @@
         load();
         buildBx();
         draw();
+        if (typeof lzRender === "function") lzRender();
       }
 /* ---------- Vokabellernset: Auswertung (Version 1) ---------- */
 function vokInk(px, W, H, x0, y0, x1, y1) {
@@ -5041,9 +5086,14 @@ function vokPairs(words) {
       function renderCard() {
         const c = deck[cardIdx];
         if (!c) return;
+        const card = document.getElementById("card");
+        card.style.transition = "none";
+        card.style.transform = "rotateY(0deg)";
+        void card.offsetWidth;
         setFace("faceFront", c.front);
         setFace("faceBack", c.back);
-        document.getElementById("card").style.transform = "rotateY(0deg)";
+        void card.offsetWidth;
+        card.style.transition = "transform 0.5s";
         cardFlipped = false;
         document.getElementById("cardCount").textContent =
           cardDone + " von " + cardTotal + " abgefragt";
@@ -5062,6 +5112,7 @@ function vokPairs(words) {
       function finishCard(known) {
         if (!deck.length) return;
         const cur = deck[cardIdx];
+        flashCard(known);
         if (known) cardDone++;
         else deck.push(cur);
         cardIdx++;
@@ -5106,6 +5157,111 @@ function vokPairs(words) {
           document.getElementById("cardIn").value = document.getElementById("vokOut").value;
           document.getElementById("cardSt").textContent = "Liste übernommen.";
         });
+      })();
+
+      /* ---------- Rahmen-Blitz: grün bei „Wusste ich“, rot bei „Übe ich noch“ ---------- */
+      (function () {
+        const drag = document.getElementById("cardDrag");
+        if (drag && !document.getElementById("cardFlash"))
+          drag.insertAdjacentHTML("beforeend", '<div id="cardFlash" aria-hidden="true"></div>');
+      })();
+      function flashCard(known) {
+        const f = document.getElementById("cardFlash");
+        if (!f) return;
+        f.classList.remove("ok", "no");
+        void f.offsetWidth;
+        f.classList.add(known ? "ok" : "no");
+      }
+
+      /* ---------- Lernzeit speichern: 1, 3 oder 7 Tage, Liste ganz unten ---------- */
+      const LZ_DAY = 86400000;
+      function lzLoad() {
+        try {
+          const a = JSON.parse(localStorage.getItem(K("hs_lernzeit")) || "[]");
+          const now = Date.now();
+          const alive = (Array.isArray(a) ? a : []).filter((e) => e && e.exp > now && e.text);
+          if (alive.length !== a.length) lzStore(alive);
+          return alive;
+        } catch (e) { return []; }
+      }
+      function lzStore(a) {
+        try { localStorage.setItem(K("hs_lernzeit"), JSON.stringify(a)); } catch (e) {}
+      }
+      function lzLeft(exp) {
+        const ms = exp - Date.now();
+        if (ms >= LZ_DAY) { const d = Math.ceil(ms / LZ_DAY); return "noch " + d + (d === 1 ? " Tag" : " Tage"); }
+        const h = Math.max(1, Math.ceil(ms / 3600000));
+        return "noch " + h + " Std.";
+      }
+      function lzRender() {
+        const box = document.getElementById("lzList");
+        if (!box) return;
+        const list = lzLoad().sort((a, b) => b.saved - a.saved);
+        box.innerHTML = "";
+        if (!list.length) {
+          const n = document.createElement("div");
+          n.className = "note";
+          n.textContent = "Noch keine Lernzeit gespeichert. Bei „Karten lernen“ auf „Lernzeit speichern“ tippen.";
+          box.appendChild(n);
+          return;
+        }
+        list.forEach((e) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          const open = document.createElement("button");
+          open.textContent = /^\d+$/.test(e.page) ? "Seite " + e.page : e.page;
+          open.addEventListener("click", () => lzOpenEntry(e.id));
+          const info = document.createElement("span");
+          info.className = "note";
+          info.textContent = parseDeck(e.text).length + " Karten · " + lzLeft(e.exp);
+          const del = document.createElement("button");
+          del.className = "g";
+          del.textContent = "Löschen";
+          del.setAttribute("aria-label", "Lernzeit " + open.textContent + " löschen");
+          del.addEventListener("click", () => { lzStore(lzLoad().filter((x) => x.id !== e.id)); lzRender(); });
+          row.append(open, info, del);
+          box.appendChild(row);
+        });
+      }
+      function lzOpenEntry(id) {
+        const e = lzLoad().find((x) => x.id === id);
+        if (!e) { lzRender(); return; }
+        document.getElementById("cardIn").value = e.text;
+        startCards();
+        document.getElementById("cardSt").textContent =
+          (/^\d+$/.test(e.page) ? "Seite " + e.page : e.page) + " geöffnet, " + lzLeft(e.exp) + ".";
+        document.getElementById("cardSec").scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+      (function bindLernzeit() {
+        const panel = document.getElementById("lzPanel");
+        const page = document.getElementById("lzPage");
+        const st = document.getElementById("cardSt");
+        document.getElementById("lzOpen").addEventListener("click", () => {
+          let txt = document.getElementById("cardIn").value;
+          if (!parseDeck(txt).length) txt = document.getElementById("vokOut").value;
+          if (!parseDeck(txt).length) { st.textContent = "Keine Karten zum Speichern. Format: Wort = Wort."; return; }
+          panel.style.display = panel.style.display === "none" ? "block" : "none";
+          if (panel.style.display === "block") page.focus();
+        });
+        document.getElementById("lzCancel").addEventListener("click", () => { panel.style.display = "none"; });
+        panel.querySelectorAll("[data-lzdays]").forEach((b) =>
+          b.addEventListener("click", () => {
+            let txt = document.getElementById("cardIn").value;
+            if (!parseDeck(txt).length) txt = document.getElementById("vokOut").value;
+            if (!parseDeck(txt).length) { st.textContent = "Keine Karten zum Speichern."; return; }
+            const label = page.value.trim();
+            if (!label) { st.textContent = "Bitte die Seite eintragen, z. B. 211."; page.focus(); return; }
+            const days = +b.getAttribute("data-lzdays");
+            const now = Date.now();
+            const list = lzLoad().filter((x) => x.page.toLowerCase() !== label.toLowerCase());
+            list.push({ id: "lz" + now, page: label, text: txt, saved: now, exp: now + days * LZ_DAY });
+            lzStore(list);
+            panel.style.display = "none";
+            page.value = "";
+            st.textContent = "Gespeichert für " + days + (days === 1 ? " Tag" : " Tage") + ". Du findest es ganz unten.";
+            lzRender();
+          }),
+        );
       })();
     </script>
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
