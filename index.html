@@ -1496,9 +1496,11 @@
 
       /* ---------- Segmentierung ---------- */
       function readImg(file) {
-        return new Promise((r) => {
+        return new Promise((r, j) => {
           const i = new Image();
           i.onload = () => r(i);
+          i.onerror = () =>
+            j(new Error("Bild konnte nicht gelesen werden. Bitte als PNG oder JPG aus GoodNotes exportieren (HEIC/WEBP werden oft nicht unterstützt)."));
           i.src = URL.createObjectURL(file);
         });
       }
@@ -1759,10 +1761,14 @@
               throw new Error(
                 "PDF-Baustein nicht geladen, bitte Seite neu laden",
               );
-            lib.GlobalWorkerOptions.workerSrc =
-              "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-            const pdf = await lib.getDocument({ data: await f.arrayBuffer() })
-              .promise;
+            if (!lib.GlobalWorkerOptions.workerSrc)
+              lib.GlobalWorkerOptions.workerSrc =
+                "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+            const pdf = await lib
+              .getDocument({ data: await f.arrayBuffer() })
+              .promise.catch((err) => {
+                throw new Error(pdfMsg(err, "Die PDF konnte nicht geöffnet werden."));
+              });
             segs = [];
             lastSrc = [];
             window._lp = undefined;
@@ -1778,15 +1784,25 @@
             const n = Math.min(pdf.numPages, 20);
             for (let p = 1; p <= n; p++) {
               nt.textContent = "Lese Seite " + p + " von " + n + " …";
-              const pg = await pdf.getPage(p),
-                vp = pg.getViewport({ scale: 2.5 }),
-                c = document.createElement("canvas");
-              c.width = Math.round(vp.width);
-              c.height = Math.round(vp.height);
-              const cx = c.getContext("2d");
-              cx.fillStyle = "#fff";
-              cx.fillRect(0, 0, c.width, c.height);
-              await pg.render({ canvasContext: cx, viewport: vp }).promise;
+              const pg = await pdf.getPage(p);
+              let c = null;
+              for (const sc of [2.5, 1.5]) {
+                try {
+                  const vp = pg.getViewport({ scale: sc });
+                  c = document.createElement("canvas");
+                  c.width = Math.round(vp.width);
+                  c.height = Math.round(vp.height);
+                  const cx = c.getContext("2d");
+                  cx.fillStyle = "#fff";
+                  cx.fillRect(0, 0, c.width, c.height);
+                  await pg.render({ canvasContext: cx, viewport: vp }).promise;
+                  break;
+                } catch (err) {
+                  c = null;
+                  if (sc === 1.5)
+                    throw new Error(pdfMsg(err, "Seite " + p + " konnte nicht gerendert werden."));
+                }
+              }
               lastSrc.push({ s: c, p });
               const r = await segment(c);
               r.forEach((l) => (l.pg = p));
@@ -1800,10 +1816,18 @@
           }
           showSegs();
         } catch (err) {
+          console.error("Datei-Import:", err);
           nt.textContent = "Fehler: " + (err.message || err);
         }
         e.target.value = "";
       };
+      function pdfMsg(err, fallback) {
+        const raw = (err && (err.message || err.name)) || String(err);
+        const hint = /nknown|invalid|format|corrupt|Invalid/i.test(raw)
+          ? " Die Datei ist evtl. beschädigt oder ungewöhnlich aufgebaut. Versuch: in GoodNotes neu als PDF exportieren oder als PNG hochladen."
+          : "";
+        return fallback + hint + " (Technik: " + raw + ")";
+      }
 
       /* ---------- Vorlage als PDF (Felder mit Vorgabe-Zeichen) ---------- */
       const TPL = {
